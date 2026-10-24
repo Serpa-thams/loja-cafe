@@ -18,28 +18,25 @@ public class PedidosController {
 
     private final PedidoRepository repositorio;
 
-    private final PagamentosClient pagamentos;
+    private final KafkaPedidos kafka;
 
-    public PedidosController(PedidoRepository repositorio, PagamentosClient pagamentos) {
+    public PedidosController(PedidoRepository repositorio, KafkaPedidos kafka) {
         this.repositorio = repositorio;
-        this.pagamentos = pagamentos;
+        this.kafka = kafka;
     }
 
     // @Valid aplica as regras do Pedido; se falharem, o Spring responde 400 sozinho.
     @PostMapping("/pedidos")
     @ResponseStatus(HttpStatus.CREATED)
-    public Pedido criar(@Valid @RequestBody Pedido pedido) {
+    public Pedido criar(@Valid @RequestBody Pedido pedido) throws Exception {
         pedido.setValor(pedido.getPrecoUnitario().multiply(BigDecimal.valueOf(pedido.getQuantidade())));
         pedido.setStatus(Pedido.Status.AGUARDANDO_PAGAMENTO);
         pedido.setCriadoEm(Instant.now());
         repositorio.save(pedido);
 
-        // Ato 2: chama o Pagamentos por HTTP e espera a resposta (~3 s) antes de responder ao front.
-        var pagamento = pagamentos.cobrar(pedido.getId(), pedido.getValor());
-        pedido.setStatus("APROVADO".equals(pagamento.status()) ? Pedido.Status.PAGO : Pedido.Status.RECUSADO);
-        pedido.setMotivo(pagamento.motivo());
-        pedido.setProcessadoPor(pagamento.instancia());
-        return repositorio.save(pedido);
+        // Ato 3: avisa o Pagamentos por evento e responde já. O resultado chega depois, pelo listener.
+        kafka.publicarPedidoCriado(pedido);
+        return pedido;
     }
 
     @GetMapping("/pedidos")
