@@ -18,8 +18,11 @@ public class PedidosController {
 
     private final PedidoRepository repositorio;
 
-    public PedidosController(PedidoRepository repositorio) {
+    private final PagamentosClient pagamentos;
+
+    public PedidosController(PedidoRepository repositorio, PagamentosClient pagamentos) {
         this.repositorio = repositorio;
+        this.pagamentos = pagamentos;
     }
 
     // @Valid aplica as regras do Pedido; se falharem, o Spring responde 400 sozinho.
@@ -29,6 +32,13 @@ public class PedidosController {
         pedido.setValor(pedido.getPrecoUnitario().multiply(BigDecimal.valueOf(pedido.getQuantidade())));
         pedido.setStatus(Pedido.Status.AGUARDANDO_PAGAMENTO);
         pedido.setCriadoEm(Instant.now());
+        repositorio.save(pedido);
+
+        // Ato 2: chama o Pagamentos por HTTP e espera a resposta (~3 s) antes de responder ao front.
+        var pagamento = pagamentos.cobrar(pedido.getId(), pedido.getValor());
+        pedido.setStatus("APROVADO".equals(pagamento.status()) ? Pedido.Status.PAGO : Pedido.Status.RECUSADO);
+        pedido.setMotivo(pagamento.motivo());
+        pedido.setProcessadoPor(pagamento.instancia());
         return repositorio.save(pedido);
     }
 
